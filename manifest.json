@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ship to Live: Bing, Google AI, indexing and HubSpot",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "description": "Lets the Ship to Live dashboard fetch Bing AI Performance reports and the Google Search Console generative AI report with your own sessions, and run the HubSpot AI Search Grader.",
   "permissions": [
     "scripting"

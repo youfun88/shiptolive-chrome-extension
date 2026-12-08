@@ -76,18 +76,22 @@ async function pullGoogleAi(property) {
 }
 
 // Search Console's Links report has no API either: read the page, as a person would.
+// It opens in a small window of its own, like Request indexing: in a hidden background tab Chrome
+// stops drawing, Search Console never renders the report, and the dashboard gave up ("took too long").
+const LINKS_LIMIT_MS = 100000; // tab load (30 s) + this stays under the dashboard's 170 s wait
 async function pullGoogleLinks(property) {
-  const tab = await chrome.tabs.create({ url: `https://search.google.com/search-console/links?resource_id=${encodeURIComponent(property)}`, active: false });
+  const win = await chrome.windows.create({ url: `https://search.google.com/search-console/links?resource_id=${encodeURIComponent(property)}`, type: 'popup', focused: true, width: 900, height: 760 });
+  const tab = win.tabs[0];
   try {
     await tabLoaded(tab.id);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['gsc-links.js'] });
     const run = chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: () => stlGscLinks() });
-    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), GAI_LIMIT_MS));
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), LINKS_LIMIT_MS));
     const done = await Promise.race([run, timeout]);
     const r = done?.[0];
     return r?.result ?? { ok: false, error: r?.error?.message ? `Search Console page error: ${r.error.message}` : 'Search Console did not answer in time. Try again.' };
   } finally {
-    await chrome.tabs.remove(tab.id).catch(() => {});
+    await chrome.windows.remove(win.id).catch(() => {});
   }
 }
 
