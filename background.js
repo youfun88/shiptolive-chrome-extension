@@ -37,6 +37,28 @@ async function pull(siteUrl) {
     }
     files.push({ name, text });
   }
+  // Pages and questions also per calendar month (2026-12-18), so the admin can show one month at a time.
+  // Named "<file>@YYYY-MM.csv". A month Bing refuses is skipped; the 90-day files above still save.
+  for (let m = new Date(Date.UTC(begin.getUTCFullYear(), begin.getUTCMonth(), 1)); m <= end; m = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1))) {
+    const next = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1));
+    const from = m < begin ? begin : m;
+    const to = next > end ? end : new Date(next.getTime() - 1000);
+    const ym = `${m.getUTCFullYear()}-${String(m.getUTCMonth() + 1).padStart(2, '0')}`;
+    const mBody = JSON.stringify({ SiteUrl: siteUrl, DateRange: { BeginTimeStamp: from.toUTCString(), EndTimeStamp: to.toUTCString() }, Query: '', Page: '' });
+    for (const [path, name] of REPORTS.slice(1)) {
+      try {
+        const res = await fetch(`${API}/api/aiperformance/${path}`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Accept: 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/json;charset=UTF-8', 'X-CSRF-Token': csrf },
+          body: mBody,
+        });
+        if (res.ok && /csv/i.test(res.headers.get('content-type') ?? '')) files.push({ name: name.replace('.csv', `@${ym}.csv`), text: await res.text() });
+      } catch {
+        /* skip this month */
+      }
+    }
+  }
   return { ok: true, files };
 }
 
