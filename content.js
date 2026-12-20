@@ -4,6 +4,8 @@ document.documentElement.dataset.stlHubspotPull = '1';
 document.documentElement.dataset.stlGaiPull = '1';
 document.documentElement.dataset.stlGscLinksPull = '1';
 document.documentElement.dataset.stlGscIndex = '1';
+// 1.5.0: this helper runs the Chrome-helper tiles on its own about every 3 days (background.js).
+document.documentElement.dataset.stlAuto = '1';
 
 // One page message type per job, each answered with its matching result type.
 const JOBS = {
@@ -15,9 +17,16 @@ const JOBS = {
 };
 
 window.addEventListener('message', (e) => {
+  if (e.source !== window || e.origin !== location.origin) return;
+  // The automatic run's page: "started" and "done" (complete = every site finished).
+  if (e.data?.type === 'stl-auto-started' || e.data?.type === 'stl-auto-done') {
+    chrome.runtime.sendMessage({ autoEvent: e.data.type === 'stl-auto-started' ? 'started' : 'done', complete: !!e.data.complete }, () => void chrome.runtime.lastError);
+    return;
+  }
   const job = JOBS[e.data?.type];
-  if (e.source !== window || e.origin !== location.origin || !job) return;
-  chrome.runtime.sendMessage(job.message(e.data), (res) => {
+  if (!job) return;
+  // auto: a step of the automatic run, which the helper refuses once someone uses the computer again.
+  chrome.runtime.sendMessage({ ...job.message(e.data), auto: e.data.auto === true }, (res) => {
     const result = chrome.runtime.lastError ? { ok: false, error: 'The helper did not answer. Reload this page and try again.' } : res;
     window.postMessage({ type: job.result, id: e.data.id, result }, location.origin);
   });

@@ -170,6 +170,24 @@ async function gradeOnHubspot(inputs) {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const from = sender.url ? new URL(sender.url) : null;
   const fromDashboard = from?.origin === 'https://admin.shiptolive.com';
+  // The automatic run's page says it started or finished (see the schedule below).
+  if (fromDashboard && msg?.autoEvent) {
+    onAutoEvent(msg.autoEvent, msg.complete, sender.tab).then(() => reply({ ok: true })).catch(() => reply({ ok: false }));
+    return true;
+  }
+  // A step of the automatic run while Yufan is back at the computer: refuse it, the run stops and
+  // picks up the rest the next time the computer is idle. Clicks on the dashboard are never refused.
+  if (fromDashboard && msg?.auto) {
+    autoMayContinue().then((ok) => {
+      if (!ok) return reply({ ok: false, status: 'paused', error: 'Paused: someone is using the computer. It continues the next time the computer is idle.' });
+      route(msg, reply);
+    });
+    return true;
+  }
+  return route(msg, reply, fromDashboard);
+});
+
+function route(msg, reply, fromDashboard = true) {
   if (fromDashboard && msg?.hubspot?.company) {
     gradeOnHubspot(msg.hubspot)
       .then(reply)
@@ -202,4 +220,79 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     .then(reply)
     .catch((e) => reply({ ok: false, error: `Could not reach Bing: ${e.message}` }));
   return true;
+}
+
+// Automatic run (1.5.0, 2026-12-20). About every 3 days, when Chrome is open and nobody has touched
+// the computer for 10 minutes, open the dashboard's helper-auto page in a small window. That page reads
+// the site list from the admin and runs Copilot, Google link count, Request indexing and Google AI for
+// each site with these same jobs (marked auto), saves the results as a click would, then says done and
+// this closes the window. The windows Search Console needs must be on screen, which is why it waits for
+// an idle computer. As soon as someone uses the computer again, the next auto step is refused ("paused")
+// and the rest waits for the next idle stretch.
+const ADMIN = 'https://admin.shiptolive.com';
+const AUTO_ALARM = 'stl-auto';
+const AUTO_EVERY_MS = 3 * 864e5;
+const AUTO_RETRY_MS = 60 * 60000; // after a run that stopped part way or never started
+const AUTO_IDLE_S = 600;
+const AUTO_START_MS = 3 * 60000; // the page must say it started by then (else signed out or a page error)
+const AUTO_MAX_MS = 90 * 60000; // close the run's window after this whatever happens
+
+function ensureAutoAlarm() {
+  chrome.alarms.get(AUTO_ALARM).then((a) => {
+    if (!a) chrome.alarms.create(AUTO_ALARM, { delayInMinutes: 5, periodInMinutes: 10 });
+  });
+}
+chrome.runtime.onInstalled.addListener(ensureAutoAlarm);
+chrome.runtime.onStartup.addListener(ensureAutoAlarm);
+ensureAutoAlarm();
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === AUTO_ALARM) autoTick().catch(() => {});
 });
+
+async function autoState() {
+  return (await chrome.storage.local.get('auto')).auto ?? {};
+}
+async function setAutoState(patch) {
+  await chrome.storage.local.set({ auto: { ...(await autoState()), ...patch } });
+}
+const computerIdle = async () => (await chrome.idle.queryState(AUTO_IDLE_S)) === 'idle';
+
+async function autoTick() {
+  const st = await autoState();
+  const now = Date.now();
+  if (st.running) {
+    const age = now - st.running.at;
+    if ((!st.running.started && age > AUTO_START_MS) || age > AUTO_MAX_MS) await endAuto(false);
+    return;
+  }
+  if (st.lastDone && now - st.lastDone < AUTO_EVERY_MS) return;
+  if (st.lastTry && now - st.lastTry < AUTO_RETRY_MS) return;
+  if (!(await computerIdle())) return;
+  await setAutoState({ lastTry: now, running: { at: now, windowId: null, started: false } });
+  const win = await chrome.windows.create({ url: `${ADMIN}/marketing/helper-auto?helper=auto`, type: 'popup', focused: false, width: 560, height: 700 });
+  await setAutoState({ running: { at: now, windowId: win.id, started: false } });
+}
+
+// Steps of the automatic run go on only while the computer is still idle.
+async function autoMayContinue() {
+  return computerIdle();
+}
+
+async function onAutoEvent(event, complete, tab) {
+  const st = await autoState();
+  if (event === 'started') {
+    if (st.running) await setAutoState({ running: { ...st.running, started: true, windowId: st.running.windowId ?? tab?.windowId ?? null } });
+    return;
+  }
+  // A run started by hand on that page also counts when it finished every site.
+  if (event === 'done') await endAuto(!!complete, st.running ? 8000 : 0);
+}
+
+async function endAuto(complete, closeAfterMs = 0) {
+  const st = await autoState();
+  const winId = st.running?.windowId;
+  await setAutoState({ running: null, ...(complete ? { lastDone: Date.now() } : {}) });
+  if (winId == null) return;
+  if (closeAfterMs) await sleep(closeAfterMs);
+  await chrome.windows.remove(winId).catch(() => {});
+}

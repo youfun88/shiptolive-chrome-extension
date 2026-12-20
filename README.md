@@ -9,6 +9,15 @@ Install once, in the Chrome profile signed in to Bing Webmaster Tools, Search Co
 
 After this folder changes, click the reload arrow on the extension's card in `chrome://extensions`.
 
+## Automatic run (1.5.0)
+
+About every 3 days the helper runs Copilot, Google links, Request indexing and Google AI on its own. Every 10 minutes it checks: Chrome is open, nobody has touched the computer for 10 minutes, and the last full run was 3 or more days ago. Then it opens `admin.shiptolive.com/marketing/helper-auto?helper=auto` in a small window. That page gets the site list from the admin, runs each site's due steps through the jobs above (marked `auto`), saves the results the same way a click does, and says done; the helper then closes the window.
+
+- As soon as someone uses the computer again, the next automatic step is refused ("paused") and the rest waits for the next idle stretch (retried after an hour at the earliest).
+- If the page never says it started (for example the dashboard is signed out), the window is closed and it tries again later. A run is closed after 90 minutes at most.
+- A Google robot check stops the Google steps and leaves that Search Console window open for a person. The helper never tries to answer it.
+- The page shows each site's last run; the dashboard tiles show 「自動執行」 with the date and outcome.
+
 ## Where it lives
 
 This repo (github.com/youfun88/shiptolive-chrome-extension) is the extension's only home. Since 2026-12-08 it is no longer part of shiptolive-admin.
