@@ -62,6 +62,19 @@ async function pull(siteUrl) {
   return { ok: true, files };
 }
 
+// Chrome refuses tab changes for a moment while someone drags a tab ("Tabs cannot be edited right now"):
+// wait a second and try again, up to 8 times, instead of failing the step (2026-12-20).
+async function tabRetry(fn) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= 7 || !/cannot be edited right now/i.test(String(e?.message ?? e))) throw e;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
 // Wait until a freshly opened tab has finished loading, so injected scripts are not wiped by the page load.
 function tabLoaded(tabId, ms = 30000) {
   return new Promise((resolve) => {
@@ -83,7 +96,7 @@ function tabLoaded(tabId, ms = 30000) {
 // signed-in Google session, read its tables (gai-pull.js), and hand back CSVs for the dashboard upload.
 const GAI_LIMIT_MS = 150000;
 async function pullGoogleAi(property) {
-  const tab = await chrome.tabs.create({ url: `https://search.google.com/search-console/performance/search-analytics/ai?resource_id=${encodeURIComponent(property)}`, active: false });
+  const tab = await tabRetry(() => chrome.tabs.create({ url: `https://search.google.com/search-console/performance/search-analytics/ai?resource_id=${encodeURIComponent(property)}`, active: false }));
   try {
     await tabLoaded(tab.id);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['gai-pull.js'] });
@@ -93,7 +106,7 @@ async function pullGoogleAi(property) {
     const result = done?.[0]?.result;
     return result ?? { ok: false, error: 'Search Console did not answer in time. Try again.' };
   } finally {
-    await chrome.tabs.remove(tab.id).catch(() => {});
+    await tabRetry(() => chrome.tabs.remove(tab.id)).catch(() => {});
   }
 }
 
@@ -102,7 +115,7 @@ async function pullGoogleAi(property) {
 // stops drawing, Search Console never renders the report, and the dashboard gave up ("took too long").
 const LINKS_LIMIT_MS = 100000; // tab load (30 s) + this stays under the dashboard's 170 s wait
 async function pullGoogleLinks(property) {
-  const win = await chrome.windows.create({ url: `https://search.google.com/search-console/links?resource_id=${encodeURIComponent(property)}`, type: 'popup', focused: true, width: 900, height: 760 });
+  const win = await tabRetry(() => chrome.windows.create({ url: `https://search.google.com/search-console/links?resource_id=${encodeURIComponent(property)}`, type: 'popup', focused: true, width: 900, height: 760 }));
   const tab = win.tabs[0];
   try {
     await tabLoaded(tab.id);
@@ -113,7 +126,7 @@ async function pullGoogleLinks(property) {
     const r = done?.[0];
     return r?.result ?? { ok: false, error: r?.error?.message ? `Search Console page error: ${r.error.message}` : 'Search Console did not answer in time. Try again.' };
   } finally {
-    await chrome.windows.remove(win.id).catch(() => {});
+    await tabRetry(() => chrome.windows.remove(win.id)).catch(() => {});
   }
 }
 
@@ -124,7 +137,7 @@ const INDEX_LIMIT_MS = 200000;
 // It runs in a small window of its own that stays on screen: Chrome stops drawing hidden background
 // tabs, and Search Console then never shows the inspection result (the old "didn't work" failures).
 async function requestIndexing(property, url) {
-  const win = await chrome.windows.create({ url: `https://search.google.com/search-console?resource_id=${encodeURIComponent(property)}`, type: 'popup', focused: true, width: 900, height: 760 });
+  const win = await tabRetry(() => chrome.windows.create({ url: `https://search.google.com/search-console?resource_id=${encodeURIComponent(property)}`, type: 'popup', focused: true, width: 900, height: 760 }));
   const tab = win.tabs[0];
   try {
     await tabLoaded(tab.id);
@@ -136,10 +149,10 @@ async function requestIndexing(property, url) {
     const result = r?.result ?? { ok: false, status: 'timeout', error: r?.error?.message ? `Search Console page error: ${r.error.message}` : 'Search Console did not answer in time.' };
     // Leave the tab open when Google wants a person (robot check), so it can be finished there.
     if (result.status === 'blocked') { await chrome.windows.update(win.id, { focused: true }).catch(() => {}); return result; }
-    await chrome.windows.remove(win.id).catch(() => {});
+    await tabRetry(() => chrome.windows.remove(win.id)).catch(() => {});
     return result;
   } catch (e) {
-    await chrome.windows.remove(win.id).catch(() => {});
+    await tabRetry(() => chrome.windows.remove(win.id)).catch(() => {});
     throw e;
   }
 }
@@ -150,7 +163,7 @@ const GRADER_LIMIT_MS = 180000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function gradeOnHubspot(inputs) {
-  const tab = await chrome.tabs.create({ url: GRADER, active: false });
+  const tab = await tabRetry(() => chrome.tabs.create({ url: GRADER, active: false }));
   try {
     let sent = false;
     const stopAt = Date.now() + GRADER_LIMIT_MS;
@@ -163,7 +176,7 @@ async function gradeOnHubspot(inputs) {
     }
     return { ok: false, error: 'HubSpot did not finish within 3 minutes. Try again, or enter the scores by hand.' };
   } finally {
-    await chrome.tabs.remove(tab.id).catch(() => {});
+    await tabRetry(() => chrome.tabs.remove(tab.id)).catch(() => {});
   }
 }
 
